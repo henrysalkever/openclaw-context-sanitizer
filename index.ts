@@ -87,7 +87,9 @@ const DEFAULT_TRUSTED_TOOLS = new Set([
   "process",
   "cron",
   "gateway",
-  "message",
+  // "message" intentionally EXCLUDED — reads external channel content
+  // (Discord, Telegram, etc.) which may contain adversarial prompts.
+  // See: https://github.com/henrysalkever/openclaw-context-sanitizer/pull/X
   "session_status",
   "sessions_list",
   "sessions_history",
@@ -446,6 +448,8 @@ export default function (api: any): void {
         toolCallId?: string;
       }
     ) => {
+      // ── Fail-open: if sanitizer crashes, don't kill the session ──
+      try {
       const toolName =
         event.toolName ?? ctx.toolName ?? event.message?.toolName ?? "";
 
@@ -578,6 +582,15 @@ export default function (api: any): void {
       // ── Content was modified (invisible chars stripped) but no flags ──
       message.content = newContent;
       return { message };
+
+      } catch (err) {
+        // Fail-open: log the error but don't block the tool result.
+        // A crashed sanitizer is better than a crashed session.
+        api.logger.error(
+          `[content-sanitizer] Hook error (fail-open): ${err instanceof Error ? err.message : String(err)}`
+        );
+        return; // pass through unsanitized
+      }
     },
     { priority: 10 } // Run early — before other hooks see the content
   );
